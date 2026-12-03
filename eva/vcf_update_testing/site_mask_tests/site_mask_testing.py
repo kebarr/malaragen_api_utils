@@ -108,7 +108,7 @@ masked = vcf_positions(local_vcf_path_site_mask)
 removed = sorted(unmasked - masked)
 
 pos = af1.snp_sites(region="2RL:2,440,000-2,445,000", field="POS").compute()
-fp = af1.site_filters(region="2RL:2,440,000-2,445,000", mask="gamb_colu_arab").compute()
+fp = af1.site_filters(region="2RL:2,440,000-2,445,000", mask="funestus").compute()
 fp[pos == 2_412_345] 
 
 # 1. Does the mask remove any sites in this region at all?
@@ -124,3 +124,10 @@ pass_at = dict(zip(pos.tolist(), fp.tolist()))
 print("removed sites that pass the mask (should be none):", [p for p in removed if pass_at[p]])
 print("kept sites that fail the mask (should be none):", [p for p in masked if not pass_at[p]])
 print("example removed positions:", removed[:5])
+
+
+# 1382 of 5001 sites in the region fail the mask (27.6%)
+# VCF sites: 115 unmasked, 55 masked, 60 removed
+# removed sites that pass the mask (should be none): []
+# kept sites that fail the mask (should be none): []
+# example removed positions: [2440062, 2440072, 2440133, 2440223, 2440224]
