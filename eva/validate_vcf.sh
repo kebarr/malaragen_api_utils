@@ -81,7 +81,7 @@ echo "Bedtools intersect: $(bedtools intersect -u -a ${REFERENCE_PREFIX}_2R_2400
 
 vcf-compare ${REFERENCE_PREFIX}_2R_2400000-2500000_homozygous_removed.sorted.vcf.gz ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}_vcf_compare.log
 
-# **2. Extract plain position lists** from all three files you need (malariagen ALT set, reference ALT set, reference *all* positions regardless of genotype):
+# **2. Extract plain position lists** from all three files need (malariagen ALT set, reference ALT set, reference *all* positions regardless of genotype):
 
 bcftools query -f '%POS\n' ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz | sort -n -u > ${VCF_FILENAME%.vcf.gz}_alt_pos_full.txt
 bcftools query -f '%POS\n' ${REFERENCE_PREFIX}_2R_2400000-2500000_homozygous_removed.sorted.vcf.gz | sort -n -u > reference_alt_pos_full.txt
