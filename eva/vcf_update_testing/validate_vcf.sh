@@ -24,14 +24,28 @@
 #   VCF_FILENAME=out.vcf.gz REGION="3R:28,000,000-28,100,000" \
 #     REFERENCE_VCF=VBS00256-4651STDY7017184.vcf.gz SKIP_GENERATE=1 ./validate_vcf.sh
 
+# Change to the directory the scripts are in in a subshell
+# Print that script and assigne to SCRIPT_DIR
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-MAKE_VCF_SCRIPT="${SCRIPT_DIR}/vcf_update_testing/make_vcf_for_validation.py"
+MAKE_VCF_SCRIPT="${SCRIPT_DIR}/make_vcf_for_validation.py"
 
-LOG_DIR="${VALIDATION_RUN_NAME}/${VCF_FILENAME%.vcf.gz}_validation_logs}"
+LOG_DIR="${VCF_FILENAME%.vcf.gz}_validation_logs"
 RUN_TIMESTAMP=$(date '+%Y%m%d_%H%M%S')
 RUN_NAME="${VCF_FILENAME##*/}"
 RUN_NAME="${RUN_NAME%.vcf.gz}"
+
+echo "Running in directory ${RUN_NAME} with logs in ${LOG_DIR} (timestamp ${RUN_TIMESTAMP})"
 mkdir -p "${RUN_NAME}/${LOG_DIR}"
+
+if [ -f $VCF_FILENAME ]; then
+   cp $VCF_FILENAME "${RUN_NAME}/"
+fi
+
+if [ -f $REFERENCE_VCF ]; then
+   cp $REFERENCE_VCF "${RUN_NAME}/"
+fi
+
+
 
 cd "${RUN_NAME}"
 CHECK_LOG="${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log"
@@ -44,6 +58,7 @@ REGION_CHROM="${REGION%%:*}"
 # Filename-safe form, e.g. 2R_2400000-2500000
 REGION_TAG="${REGION//:/_}"
 
+COMPARISON_STATS_RESULTS="${RUN_NAME}_VCF_Comparison_${RUN_TIMESTAMP}.txt"
 # Save all subsequent stdout and stderr from the checks to the run log,
 # while also displaying it in the terminal.
 exec > >(tee -a "$CHECK_LOG") 2>&1
@@ -88,7 +103,7 @@ else
         exit "$status"
     fi
     echo "Python resource measurements (macOS /usr/bin/time -l):"
-    cat "$PYTHON_RESOURCE_LOG"
+    cat "${PYTHON_RESOURCE_LOG}"
 fi
 
 : "${REFERENCE_VCF:?Set REFERENCE_VCF when SKIP_GENERATE=1}"
@@ -111,9 +126,12 @@ bcftools view -r "${REGION}" \
 
 bcftools index -f "${REF_SUBSET}.vcf.gz"
 
+
+echo "\nComparing numbers of unique sites in VCF" >> ${COMPARISON_STATS_RESULTS}
+echo "may vary slightly due to differences in SNP calling over time" >> ${COMPARISON_STATS_RESULTS}
 # total number of unique positions, indicating that several sites have two or more alternate alleles
 echo "Total unique positions in VCF: $(bcftools view -v snps ${VCF_FILENAME} | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
-echo "Total unique positions in reference: $(bcftools view -v snps ${REF_SUBSET}.vcf.gz | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
+echo "Total unique positions in reference (subsetted to region): $(bcftools view -v snps ${REF_SUBSET}.vcf.gz | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${COMPARISON_STATS_RESULTS}
 
 bcftools view -e 'F_PASS(GT="ref") == 1' ${VCF_FILENAME} -o ${VCF_FILENAME%.vcf.gz}_homozygous_removed.vcf.gz
 bcftools view -e 'F_PASS(GT="ref") == 1' ${REF_SUBSET}.vcf.gz -o ${REF_SUBSET}_homozygous_removed.vcf.gz 
@@ -123,19 +141,19 @@ bcftools sort -O z -o ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz ${REF_SUBSE
 
 bcftools index ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz
 bcftools index ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz
-
-echo "Total unique positions in reference (homozygous removed): $(bcftools view -v snps ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
-echo "Total unique positions in VCF (homozygous removed): $(bcftools view -v snps ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
+ 
+echo "\nTotal unique positions in reference (homozygous removed, subsetted to region): $(bcftools view -v snps ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${COMPARISON_STATS_RESULTS}
+echo "Total unique positions in VCF (homozygous removed, should be none): $(bcftools view -v snps ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${COMPARISON_STATS_RESULTS}
 
 mkdir ${LOG_DIR}/isec 
 bcftools isec -p ${LOG_DIR}/isec ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz
 
-echo "Intersecting records: $(wc -l ${LOG_DIR}/isec/0002.vcf)" >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
-echo "Records in first file only: $(wc -l ${LOG_DIR}/isec/0000.vcf)" >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
-echo "Records in second file only: $(wc -l ${LOG_DIR}/isec/0001.vcf)" >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
 
+echo "\nIntersecting records according to bcftools isec: $(wc -l ${LOG_DIR}/isec/0002.vcf)" >> ${COMPARISON_STATS_RESULTS}
+echo "Records in first file only: $(wc -l ${LOG_DIR}/isec/0000.vcf)" >> ${COMPARISON_STATS_RESULTS}
+echo "Records in second file only: $(wc -l ${LOG_DIR}/isec/0001.vcf)" >> ${COMPARISON_STATS_RESULTS}
 
-echo "Bedtools intersect: $(bedtools intersect -u -a ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz -b ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz | wc -l)" >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
+echo "\nBedtools intersect: $(bedtools intersect -u -a ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz -b ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz | wc -l)" >> ${COMPARISON_STATS_RESULTS}
 
 vcf-compare ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}_vcf_compare.log
 
@@ -147,22 +165,22 @@ bcftools query -f '%POS\n' ${REF_SUBSET}.vcf.gz | sort -n -u > reference_all_pos
 # **3. Isolate the "extra" ALT positions** (in malariagen's set, not in the reference's own ALT set):
 
 comm -23 ${VCF_FILENAME%.vcf.gz}_alt_pos_full.txt reference_alt_pos_full.txt > extra_alt_pos_full.txt
-echo "Extra ALT positions: $(wc -l extra_alt_pos_full.txt)" >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
+echo "Extra ALT positions: $(wc -l extra_alt_pos_full.txt)" >> ${COMPARISON_STATS_RESULTS}
 
 # **4. Split those into case 1 (absent from reference entirely) vs. case 2 (present in reference, just not as ALT):**
 
 comm -23 extra_alt_pos_full.txt reference_all_pos_full.txt > ${LOG_DIR}/case1_absent_from_reference.txt
 comm -12 extra_alt_pos_full.txt reference_all_pos_full.txt > ${LOG_DIR}/case2_present_as_nonalt.txt
 
-echo "Case 1 positions: $(wc -l ${LOG_DIR}/case1_absent_from_reference.txt)" >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
-echo "Case 2 positions: $(wc -l ${LOG_DIR}/case2_present_as_nonalt.txt)" >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
+echo "Case 1 positions, present in output VCF but absent from reference VCF:\n $(wc -l ${LOG_DIR}/case1_absent_from_reference.txt)" >> ${COMPARISON_STATS_RESULTS}
+echo "Case 2 positions, present in reference VCF (homozygous removed, subsetted to region) but not as ALT:\n $(wc -l ${LOG_DIR}/case2_present_as_nonalt.txt)" >> ${COMPARISON_STATS_RESULTS}
 
 # Sanity check: `case1` + `case2` counts should sum to exactly the `extra_alt_pos.txt` count — a clean partition. If they don't, something's off with the position lists themselves (e.g. duplicate/overlapping records) rather than the underlying question, worth checking first.
 
 # **5. If `case2` is non-trivial**, pull out a handful of those exact positions from both VCFs side by side to eyeball:
 
-echo "Spot check regions:" >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
-echo "${REGION_CHROM}\t$(head -20 ${LOG_DIR}/case2_present_as_nonalt.txt | awk '{print $1}' | paste -sd " " -)" >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
+echo "Spot check regions:" >> ${COMPARISON_STATS_RESULTS}
+echo "${REGION_CHROM}\t$(head -20 ${LOG_DIR}/case2_present_as_nonalt.txt | awk '{print $1}' | paste -sd " " -)" >> ${COMPARISON_STATS_RESULTS}
 
 # CHROM<TAB>POS list for -R, from this run's case 2 positions
 SPOT_CHECK_REGIONS="${LOG_DIR}/spot_check_regions.txt"
@@ -179,9 +197,15 @@ else
     echo "No case 2 positions, skipping spot check."
 fi
 
-bcftools stats ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz > ${LOG_DIR}/${RUN_NAME}_ref_bcftools_stats.txt
-bcftools stats ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz > ${LOG_DIR}/${RUN_NAME}_python_output_bcftools_stats.txt
+echo "\n" >> ${COMPARISON_STATS_RESULTS}
+echo "bcftools stats for reference VCF (homozygous removed, subsetted to region):" >> ${COMPARISON_STATS_RESULTS}
+bcftools stats ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz > ${LOG_DIR}/${RUN_NAME}_ref_bcftools_stats.txt | tee -a ${COMPARISON_STATS_RESULTS}
+echo "bcftools stats for output VCF" >> ${COMPARISON_STATS_RESULTS}
+bcftools stats ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz > ${LOG_DIR}/${RUN_NAME}_python_output_bcftools_stats.txt | tee -a ${COMPARISON_STATS_RESULTS}
 
-echo "SNP counts:" >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
-bcftools view -v snps ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz  | grep -v "^#" | cut -f4,5 | sort | uniq -c | sort -k1rn >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
-bcftools view -v snps ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz   | grep -v "^#" | cut -f4,5 | sort | uniq -c | sort -k1rn >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
+echo "\nSNP counts for ${VCF_FILENAME%.vcf.gz}:" >> ${COMPARISON_STATS_RESULTS}
+echo "Count  REF  ALT" >> ${COMPARISON_STATS_RESULTS}
+bcftools view -v snps ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz  | grep -v "^#" | cut -f4,5 | sort | uniq -c | sort -k1rn >> ${COMPARISON_STATS_RESULTS}
+echo "\nSNP counts for in reference VCF (homozygous removed, subsetted to region):" >> ${COMPARISON_STATS_RESULTS}
+echo "Count  REF  ALT" >> ${COMPARISON_STATS_RESULTS}
+bcftools view -v snps ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz   | grep -v "^#" | cut -f4,5 | sort | uniq -c | sort -k1rn >> ${COMPARISON_STATS_RESULTS}
