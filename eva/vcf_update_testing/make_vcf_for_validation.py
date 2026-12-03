@@ -2,7 +2,7 @@
 Write a single-sample VCF for viewing in IGV, using snp_calls_to_vcf().
 
 Usage:
-    python test_new_igv.py OUTPUT_PATH [--dataset DATASET] [--sample-id SAMPLE_ID]
+    python make_vcf_for_validation.py OUTPUT_PATH [--dataset DATASET] [--sample-id SAMPLE_ID]
                            [--region REGION] [--fields FIELD [FIELD ...]]
                            [--repo-path PATH] [--simplecache-path PATH]
                            [--results-cache-path PATH]
@@ -26,11 +26,11 @@ Options:
     defaults are Ag3 specific.
 
 Examples:
-    python test_new_igv.py out.vcf.gz
-    python test_new_igv.py out.vcf.gz --region "3R:28,000,000-28,100,000" --fields GT GQ
-    python test_new_igv.py out.vcf.gz --dataset Af1 --sample-id <SAMPLE_ID> --region "2RL:1-100,000"
-    python test_new_igv.py out.vcf.gz --repo-path ~/malariagen-data-python
-    MALARIAGEN_REPO_PATH=~/malariagen-data-python python test_new_igv.py out.vcf.gz
+    python make_vcf_for_validation.py out.vcf.gz
+    python make_vcf_for_validation.py out.vcf.gz --region "3R:28,000,000-28,100,000" --fields GT GQ
+    python make_vcf_for_validation.py out.vcf.gz --dataset Af1 --sample-id <SAMPLE_ID> --region "2RL:1-100,000"
+    python make_vcf_for_validation.py out.vcf.gz --repo-path ~/malariagen-data-python
+    MALARIAGEN_REPO_PATH=~/malariagen-data-python python make_vcf_for_validation.py out.vcf.gz
 """
 
 import argparse
@@ -84,8 +84,7 @@ def load_data_write_vcf(output_path:str,
     if sample_data_catalogue is None:
         return None
     vcf_fileneme = sample_data_catalogue["snp_genotypes_vcf"].iloc[0]
-    # runs in a couple of minutes
-    #start = time.time()
+    print(f"Writing VCF to {output_path} for sample {sample_id} in region {region}")
     dataset.snp_calls_to_vcf(output_path=output_path,
                             sample_id = sample_id,
                             region=region,
@@ -109,7 +108,7 @@ def download_file(url, parent:Path = Path(".")) -> str:
 def check_vcf_exists_download_if_not(vcf_url:str, local_path:Path)-> str:
     if not os.path.exists(local_path):
         print(f"Downloading {vcf_url} to {local_path}...")
-        download_file(vcf_url)
+        download_file(vcf_url, parent=Path(local_path).parent)
     else:
         print(f"File {local_path.stem} already exists, skipping download.")
     return local_path
@@ -151,13 +150,22 @@ def parse_args():
 
 if __name__ == "__main__":
     args = parse_args()
+    print(f"Writing VCF to {args.output_path} for sample {args.sample_id} in region {args.region} "
+          f"from dataset {args.dataset} with fields {args.fields}.")
     dataset = load_dataset(dataset_type=args.dataset, simplecache_path=args.simplecache_path,
                            results_cache_path=args.results_cache_path)
+    print("Loaded dataset.")
     vcf_filename = load_data_write_vcf(output_path=args.output_path, dataset=dataset,
                                        sample_id=args.sample_id, region=args.region,
                                        fields=tuple(args.fields))
+    if vcf_filename is None:
+        raise SystemExit(f"No reference VCF found for sample {args.sample_id}.")
     print(f"{vcf_filename}")
-    local_path = Path(args.output_path).resolve()
-    vcf_file_path = Path(local_path, vcf_filename)
+    # Reference VCF is saved next to the output VCF, under its name from the catalogue URL
+    reference_dir = Path(args.output_path).resolve().parent
+    reference_path = reference_dir / vcf_filename.split("/")[-1]
+    check_vcf_exists_download_if_not(vcf_url=vcf_filename, local_path=reference_path)
+    # Last line of stdout; validate_vcf.sh parses it for REFERENCE_VCF
+    print(f"Reference VCF: {reference_path}")
 
 

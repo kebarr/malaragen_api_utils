@@ -1,3 +1,7 @@
+../../Jupyter_error.log
+*cache*
+../../perf_testing_notebooks/notebooks/.ipynb_checkpoints/
+../../perf_testing_notebooks/notebooks/results_cache/
 *csv
 *txt
 eva/*vcf
