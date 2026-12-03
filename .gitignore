@@ -1,5 +1,14 @@
+*csv
+*txt
 eva/*vcf
 eva/*.vcf.gz.csi
 eva/*_alt_pos.txt
 eva/*.vcf.gz
 eva/*.vcf.gz.csi
+*.ipynb
+*.DS_Store
+*vcf.gz
+*vcf.gz.csi
+*vcf.gz.tbi
+*vcf
+*bcftools_stats.txt
