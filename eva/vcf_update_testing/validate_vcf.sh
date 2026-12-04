@@ -134,7 +134,7 @@ bcftools index -f "${REF_SUBSET}.vcf.gz"
 echo "Comparing numbers of unique sites in VCF" >> ${COMPARISON_STATS_RESULTS}
 echo "may vary slightly due to differences in SNP calling over time" >> ${COMPARISON_STATS_RESULTS}
 # total number of unique positions, indicating that several sites have two or more alternate alleles
-echo "Total unique positions in VCF: $(bcftools view -v snps ${VCF_FILENAME} | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
+echo "Total unique positions in VCF: $(bcftools view -v snps ${VCF_FILENAME} | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${COMPARISON_STATS_RESULTS}
 echo "Total unique positions in reference (subsetted to region): $(bcftools view -v snps ${REF_SUBSET}.vcf.gz | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${COMPARISON_STATS_RESULTS}
 
 bcftools view -e 'F_PASS(GT="ref") == 1' ${VCF_FILENAME} -o ${VCF_FILENAME%.vcf.gz}_homozygous_removed.vcf.gz
@@ -147,7 +147,7 @@ bcftools index ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz
 bcftools index ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz
  
 echo "Total unique positions in reference (homozygous removed, subsetted to region): $(bcftools view -v snps ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${COMPARISON_STATS_RESULTS}
-echo "Total unique positions in VCF (homozygous removed, should be none): $(bcftools view -v snps ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${COMPARISON_STATS_RESULTS}
+echo "Total unique positions in VCF (homozygous removed, should be same as before): $(bcftools view -v snps ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${COMPARISON_STATS_RESULTS}
 
 mkdir ${LOG_DIR}/isec 
 bcftools isec -p ${LOG_DIR}/isec ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz
@@ -232,9 +232,9 @@ bcftools stats ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz > ${LOG_DIR}/${RUN
 echo "bcftools stats for output VCF" >> ${COMPARISON_STATS_RESULTS}
 bcftools stats ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz > ${LOG_DIR}/${RUN_NAME}_python_output_bcftools_stats.txt | tee -a ${COMPARISON_STATS_RESULTS}
 
-echo "\nSNP counts for ${VCF_FILENAME%.vcf.gz}:" >> ${COMPARISON_STATS_RESULTS}
+echo "SNP counts for ${VCF_FILENAME%.vcf.gz}:" >> ${COMPARISON_STATS_RESULTS}
 echo "Count  REF  ALT" >> ${COMPARISON_STATS_RESULTS}
 bcftools view -v snps ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz  | grep -v "^#" | cut -f4,5 | sort | uniq -c | sort -k1rn >> ${COMPARISON_STATS_RESULTS}
-echo "\nSNP counts for in reference VCF (homozygous removed, subsetted to region):" >> ${COMPARISON_STATS_RESULTS}
+echo "SNP counts for in reference VCF (homozygous removed, subsetted to region):" >> ${COMPARISON_STATS_RESULTS}
 echo "Count  REF  ALT" >> ${COMPARISON_STATS_RESULTS}
 bcftools view -v snps ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz   | grep -v "^#" | cut -f4,5 | sort | uniq -c | sort -k1rn >> ${COMPARISON_STATS_RESULTS}
