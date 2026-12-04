@@ -3,7 +3,7 @@ Write a single-sample VCF for viewing in IGV, using snp_calls_to_vcf().
 
 Usage:
     python make_vcf_for_validation.py OUTPUT_PATH [--dataset DATASET] [--sample-id SAMPLE_ID]
-                           [--region REGION] [--fields FIELD [FIELD ...]]
+                           [--region REGION] [--fields FIELD [FIELD ...]] [--dont-include-missing]
                            [--repo-path PATH] [--simplecache-path PATH]
                            [--results-cache-path PATH]
 
@@ -16,6 +16,8 @@ Options:
     --region               Region to export, e.g. "2R:2,400,000-2,500,000".
                            Default (Ag3 only): 2R:2,400,000-2,500,000.
     --fields               FORMAT fields to include, any of: GT GQ AD MQ. Default: all four.
+    --dont-include-missing Pass include_missing=None, so missing calls are not written
+                           unless the site also has a non-ref allele. Default: include them.
     --repo-path            Parent directory the default cache paths, Default: $MALARIAGEN_REPO_PATH
                            if set, otherwise the current directory. To set it for every
                            session, add `export MALARIAGEN_REPO_PATH=/path/to/repo` to ~/.zshrc.
@@ -79,7 +81,8 @@ def load_data_write_vcf(output_path:str,
                         dataset:malariagen_data.AnophelesDataResource , 
                         sample_id:str = AG3_DEFAULT_SAMPLE_ID,
                         region:str = AG3_DEFAULT_REGION,
-                        fields:tuple = VCF_FIELDS)-> str:
+                        fields:tuple = VCF_FIELDS,
+                        include_missing:bool = True)-> str:
     sample_data_catalogue = get_data_for_igv(dataset, sample_id)
     if sample_data_catalogue is None:
         return None
@@ -89,6 +92,7 @@ def load_data_write_vcf(output_path:str,
                             sample_id = sample_id,
                             region=region,
                             fields = fields,
+                            include_missing = include_missing,
                             overwrite = True)
     return vcf_fileneme
 
@@ -123,6 +127,9 @@ def parse_args():
     parser.add_argument("--region", help=f"Default (Ag3 only): {AG3_DEFAULT_REGION}")
     parser.add_argument("--fields", nargs="+", choices=VCF_FIELDS, default=list(VCF_FIELDS),
                         help="FORMAT fields to include. Default: all.")
+    parser.add_argument("--include-missing", action="store_true",
+                        help="Call snp_calls_to_vcf with include_missing=None, dropping "
+                             "sites whose only non-ref evidence is a missing call.")
     parser.add_argument("--repo-path", default=os.environ.get("MALARIAGEN_REPO_PATH", "."),
                         help="Directory the default cache paths are relative to. "
                              "Default: $MALARIAGEN_REPO_PATH if set, otherwise the current directory.")
@@ -157,7 +164,8 @@ if __name__ == "__main__":
     print("Loaded dataset.")
     vcf_filename = load_data_write_vcf(output_path=args.output_path, dataset=dataset,
                                        sample_id=args.sample_id, region=args.region,
-                                       fields=tuple(args.fields))
+                                       fields=tuple(args.fields),
+                                       include_missing=True if args.include_missing else False)
     if vcf_filename is None:
         raise SystemExit(f"No reference VCF found for sample {args.sample_id}.")
     print(f"{vcf_filename}")

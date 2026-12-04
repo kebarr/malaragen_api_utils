@@ -18,6 +18,9 @@
 #                  (it downloads the file next to VCF_FILENAME if missing).
 #                  Required with SKIP_GENERATE=1.
 #   SKIP_GENERATE  Set to 1 to use an existing VCF_FILENAME instead of generating it.
+#   INCLUDE_MISSING  Set to 1 to pass --include-missing (include_missing=True).
+#                  With SKIP_GENERATE=1, set it to match how VCF_FILENAME was made, as
+#                  the missing-call checks depend on it.
 #
 # Examples:
 #   VCF_FILENAME=out.vcf.gz REGION="2R:2,400,000-2,500,000" ./validate_vcf.sh
@@ -81,6 +84,7 @@ else
     MAKE_VCF_ARGS=("$VCF_FILENAME" --region "$REGION" --dataset "${DATASET:-Ag3}")
     [ -n "${SAMPLE_ID:-}" ] && MAKE_VCF_ARGS+=(--sample-id "$SAMPLE_ID")
     [ -n "${REPO_PATH:-}" ] && MAKE_VCF_ARGS+=(--repo-path "$REPO_PATH")
+    [ "${INCLUDE_MISSING:-0}" = "1" ] && MAKE_VCF_ARGS+=(--include-missing)
     echo "Running: python3 $MAKE_VCF_SCRIPT ${MAKE_VCF_ARGS[*]}"
     /usr/bin/time -l -o "$PYTHON_RESOURCE_LOG" \
         python3 "$MAKE_VCF_SCRIPT" "${MAKE_VCF_ARGS[@]}" | tee "$PYTHON_STDOUT_LOG"
@@ -127,7 +131,7 @@ bcftools view -r "${REGION}" \
 bcftools index -f "${REF_SUBSET}.vcf.gz"
 
 
-echo "\nComparing numbers of unique sites in VCF" >> ${COMPARISON_STATS_RESULTS}
+echo "Comparing numbers of unique sites in VCF" >> ${COMPARISON_STATS_RESULTS}
 echo "may vary slightly due to differences in SNP calling over time" >> ${COMPARISON_STATS_RESULTS}
 # total number of unique positions, indicating that several sites have two or more alternate alleles
 echo "Total unique positions in VCF: $(bcftools view -v snps ${VCF_FILENAME} | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}.log
@@ -142,20 +146,45 @@ bcftools sort -O z -o ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz ${REF_SUBSE
 bcftools index ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz
 bcftools index ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz
  
-echo "\nTotal unique positions in reference (homozygous removed, subsetted to region): $(bcftools view -v snps ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${COMPARISON_STATS_RESULTS}
+echo "Total unique positions in reference (homozygous removed, subsetted to region): $(bcftools view -v snps ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${COMPARISON_STATS_RESULTS}
 echo "Total unique positions in VCF (homozygous removed, should be none): $(bcftools view -v snps ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${COMPARISON_STATS_RESULTS}
 
 mkdir ${LOG_DIR}/isec 
 bcftools isec -p ${LOG_DIR}/isec ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz
 
 
-echo "\nIntersecting records according to bcftools isec: $(wc -l ${LOG_DIR}/isec/0002.vcf)" >> ${COMPARISON_STATS_RESULTS}
+echo "Intersecting records according to bcftools isec: $(wc -l ${LOG_DIR}/isec/0002.vcf)" >> ${COMPARISON_STATS_RESULTS}
 echo "Records in first file only: $(wc -l ${LOG_DIR}/isec/0000.vcf)" >> ${COMPARISON_STATS_RESULTS}
 echo "Records in second file only: $(wc -l ${LOG_DIR}/isec/0001.vcf)" >> ${COMPARISON_STATS_RESULTS}
 
-echo "\nBedtools intersect: $(bedtools intersect -u -a ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz -b ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz | wc -l)" >> ${COMPARISON_STATS_RESULTS}
+echo "Bedtools intersect: $(bedtools intersect -u -a ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz -b ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz | wc -l)" >> ${COMPARISON_STATS_RESULTS}
 
 vcf-compare ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz >> ${LOG_DIR}/${RUN_NAME}_validation_${RUN_TIMESTAMP}_vcf_compare.log
+
+# Missing calls. With include_missing falsy, to_vcf only keeps sites with a non-ref allele,
+# so no fully missing (./.) record should be written; half-missing (./1) can still appear.
+# POS of fully missing (./.) calls; bcftools GT="mis" also matches ./1, so match the text
+full_missing_pos() {
+    bcftools query -f '%POS\t[%GT]\n' "$1" | awk -F'\t' '$2 ~ /^\.[\/|]\.$/ {print $1}' | sort -u  # comm needs text order
+}
+full_missing_pos "${VCF_FILENAME}" > ${LOG_DIR}/output_missing_pos.txt
+full_missing_pos "${REF_SUBSET}.vcf.gz" > ${LOG_DIR}/reference_missing_pos.txt
+N_FULL_MISSING=$(wc -l < ${LOG_DIR}/output_missing_pos.txt | tr -d ' ')
+N_REF_MISSING=$(wc -l < ${LOG_DIR}/reference_missing_pos.txt | tr -d ' ')
+N_HALF_MISSING=$(bcftools query -f '[%GT]\n' "${VCF_FILENAME}" | grep -c '^\.[/|][0-9]\|^[0-9][/|]\.$')
+echo "Missing calls (DONT_INCLUDE_MISSING=${DONT_INCLUDE_MISSING:-0}):" >> ${COMPARISON_STATS_RESULTS}
+echo "Fully missing records in VCF: ${N_FULL_MISSING}" >> ${COMPARISON_STATS_RESULTS}
+echo "Half-missing records in VCF: ${N_HALF_MISSING}" >> ${COMPARISON_STATS_RESULTS}
+echo "Fully missing records in reference (subsetted to region): ${N_REF_MISSING}" >> ${COMPARISON_STATS_RESULTS}
+echo "Missing in both: $(comm -12 ${LOG_DIR}/output_missing_pos.txt ${LOG_DIR}/reference_missing_pos.txt | wc -l | tr -d ' ')" >> ${COMPARISON_STATS_RESULTS}
+echo "Missing in VCF only: $(comm -23 ${LOG_DIR}/output_missing_pos.txt ${LOG_DIR}/reference_missing_pos.txt | wc -l | tr -d ' ')" >> ${COMPARISON_STATS_RESULTS}
+if [ "${DONT_INCLUDE_MISSING:-0}" = "1" ]; then
+    [ "$N_FULL_MISSING" -eq 0 ] && RESULT=PASS || RESULT=FAIL
+    echo "${RESULT}: no fully missing records expected with include_missing=None" >> ${COMPARISON_STATS_RESULTS}
+else
+    [ "$N_FULL_MISSING" -gt 0 ] && RESULT=PASS || RESULT=WARN
+    echo "${RESULT}: fully missing records expected with include_missing=True (WARN = none in region, so untested)" >> ${COMPARISON_STATS_RESULTS}
+fi
 
 # **2. Extract plain position lists** from all three files need (malariagen ALT set, reference ALT set, reference *all* positions regardless of genotype):
 
@@ -172,8 +201,8 @@ echo "Extra ALT positions: $(wc -l extra_alt_pos_full.txt)" >> ${COMPARISON_STAT
 comm -23 extra_alt_pos_full.txt reference_all_pos_full.txt > ${LOG_DIR}/case1_absent_from_reference.txt
 comm -12 extra_alt_pos_full.txt reference_all_pos_full.txt > ${LOG_DIR}/case2_present_as_nonalt.txt
 
-echo "Case 1 positions, present in output VCF but absent from reference VCF:\n $(wc -l ${LOG_DIR}/case1_absent_from_reference.txt)" >> ${COMPARISON_STATS_RESULTS}
-echo "Case 2 positions, present in reference VCF (homozygous removed, subsetted to region) but not as ALT:\n $(wc -l ${LOG_DIR}/case2_present_as_nonalt.txt)" >> ${COMPARISON_STATS_RESULTS}
+echo "Case 1 positions, present in output VCF but absent from reference VCF $(wc -l ${LOG_DIR}/case1_absent_from_reference.txt)" >> ${COMPARISON_STATS_RESULTS}
+echo "Case 2 positions, present in reference VCF (homozygous removed, subsetted to region) but not as ALT: $(wc -l ${LOG_DIR}/case2_present_as_nonalt.txt)" >> ${COMPARISON_STATS_RESULTS}
 
 # Sanity check: `case1` + `case2` counts should sum to exactly the `extra_alt_pos.txt` count — a clean partition. If they don't, something's off with the position lists themselves (e.g. duplicate/overlapping records) rather than the underlying question, worth checking first.
 
@@ -197,7 +226,7 @@ else
     echo "No case 2 positions, skipping spot check."
 fi
 
-echo "\n" >> ${COMPARISON_STATS_RESULTS}
+echo "" >> ${COMPARISON_STATS_RESULTS}
 echo "bcftools stats for reference VCF (homozygous removed, subsetted to region):" >> ${COMPARISON_STATS_RESULTS}
 bcftools stats ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz > ${LOG_DIR}/${RUN_NAME}_ref_bcftools_stats.txt | tee -a ${COMPARISON_STATS_RESULTS}
 echo "bcftools stats for output VCF" >> ${COMPARISON_STATS_RESULTS}
