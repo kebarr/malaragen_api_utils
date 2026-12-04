@@ -114,7 +114,7 @@ fi
 [ -f "$REFERENCE_VCF" ] || { echo "Reference VCF $REFERENCE_VCF does not exist."; exit 1; }
 REFERENCE_PREFIX="${REFERENCE_VCF%.vcf.gz}"
 REF_SUBSET="${REFERENCE_PREFIX}_${REGION_TAG}"
-echo "Reference VCF: ${REFERENCE_VCF}"
+echo "Reference VCF: ${REFERENCE_VCF}" | tee -a ${COMPARISON_STATS_RESULTS}
 
 echo
 echo "========== Remaining VCF validation checks =========="
@@ -149,7 +149,9 @@ bcftools index ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz
 echo "Total unique positions in reference (homozygous removed, subsetted to region): $(bcftools view -v snps ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${COMPARISON_STATS_RESULTS}
 echo "Total unique positions in VCF (homozygous removed, should be same as before): $(bcftools view -v snps ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz | grep -v "^#" | cut -f2 | sort -u | wc -l)" >> ${COMPARISON_STATS_RESULTS}
 
-mkdir ${LOG_DIR}/isec 
+# Clear any previous run's isec output
+rm -rf ${LOG_DIR}/isec
+mkdir -p ${LOG_DIR}/isec
 bcftools isec -p ${LOG_DIR}/isec ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz
 
 
@@ -208,29 +210,47 @@ echo "Case 2 positions, present in reference VCF (homozygous removed, subsetted 
 
 # **5. If `case2` is non-trivial**, pull out a handful of those exact positions from both VCFs side by side to eyeball:
 
-echo "Spot check regions:" >> ${COMPARISON_STATS_RESULTS}
-echo "${REGION_CHROM}\t$(head -20 ${LOG_DIR}/case2_present_as_nonalt.txt | awk '{print $1}' | paste -sd " " -)" >> ${COMPARISON_STATS_RESULTS}
-
 # CHROM<TAB>POS list for -R, from this run's case 2 positions
 SPOT_CHECK_REGIONS="${LOG_DIR}/spot_check_regions.txt"
 head -20 ${LOG_DIR}/case2_present_as_nonalt.txt | awk -v chrom="${REGION_CHROM}" '{print chrom"\t"$1}' > "${SPOT_CHECK_REGIONS}"
 
+{
+printf '\nSpot check of case 2 positions (first 20)\n'
+printf 'These are sites where the output VCF has a non-ref call but the reference VCF\n'
+printf 'calls the sample homozygous reference (0/0) or missing (./.) at the same site.\n'
+printf 'What to look for, per row:\n'
+printf '  - REF/ALT differ between the files: allele order or mapping bug in the export.\n'
+printf '  - ref_GT 0/0 with low ref_GQ or ref_DP, or ref_AD showing reads for an ALT:\n'
+printf '    weak evidence, so a different call over time is plausible, not a bug.\n'
+printf '  - ref_GT 0/0 with high ref_GQ and ref_AD all on REF: the output call is\n'
+printf '    contradicted by confident evidence, so check the genotype export.\n'
+printf '  - ref_GT ./. : no call in the reference, so the output call cannot be checked.\n'
+printf '  - ref_MQ low (e.g. < 30): poorly mapped site, calls there are unreliable.\n'
+printf 'ref_AD order is REF then each ALT, as listed in ref_ALT.\n\n'
+} >> ${COMPARISON_STATS_RESULTS}
+
 if [ -s "${SPOT_CHECK_REGIONS}" ]; then
-    # -R needs an index on the input VCF
-    if [ ! -f "${VCF_FILENAME}.csi" ] && [ ! -f "${VCF_FILENAME}.tbi" ]; then
-        bcftools index "${VCF_FILENAME}"
-    fi
-    bcftools view -R "${SPOT_CHECK_REGIONS}" "${VCF_FILENAME}" | grep -v "^##"
-    bcftools view -R "${SPOT_CHECK_REGIONS}" "${REF_SUBSET}.vcf.gz" | grep -v "^##"
+    # -R needs an index; always rebuild, as a regenerated VCF leaves a stale one behind
+    bcftools index -f "${VCF_FILENAME}"
+    # Only the columns that bear on the call; QUAL, FILTER, ID, PL etc. dropped
+    bcftools query -R "${SPOT_CHECK_REGIONS}" -f '%POS\t%REF\t%ALT\t[%GT]\n' "${VCF_FILENAME}" \
+        | sort -k1,1 > ${LOG_DIR}/spot_check_output.txt
+    bcftools query -R "${SPOT_CHECK_REGIONS}" -f '%POS\t%REF\t%ALT\t[%GT]\t[%AD]\t[%DP]\t[%GQ]\t%INFO/MQ\n' "${REF_SUBSET}.vcf.gz" \
+        | sort -k1,1 > ${LOG_DIR}/spot_check_reference.txt
+    # Side by side on POS (join needs text order, hence sort -k1,1 above)
+    {
+        printf 'POS\tout_REF\tout_ALT\tout_GT\tref_REF\tref_ALT\tref_GT\tref_AD\tref_DP\tref_GQ\tref_MQ\n'
+        join -t $'\t' ${LOG_DIR}/spot_check_output.txt ${LOG_DIR}/spot_check_reference.txt | sort -n -k1,1
+    } | column -t -s $'\t' >> ${COMPARISON_STATS_RESULTS}
 else
-    echo "No case 2 positions, skipping spot check."
+    echo "No case 2 positions, so nothing to spot check." >> ${COMPARISON_STATS_RESULTS}
 fi
 
 echo "" >> ${COMPARISON_STATS_RESULTS}
 echo "bcftools stats for reference VCF (homozygous removed, subsetted to region):" >> ${COMPARISON_STATS_RESULTS}
-bcftools stats ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz > ${LOG_DIR}/${RUN_NAME}_ref_bcftools_stats.txt | tee -a ${COMPARISON_STATS_RESULTS}
+bcftools stats ${REF_SUBSET}_homozygous_removed.sorted.vcf.gz > ${LOG_DIR}/${RUN_NAME}_ref_bcftools_stats.txt
 echo "bcftools stats for output VCF" >> ${COMPARISON_STATS_RESULTS}
-bcftools stats ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz > ${LOG_DIR}/${RUN_NAME}_python_output_bcftools_stats.txt | tee -a ${COMPARISON_STATS_RESULTS}
+bcftools stats ${VCF_FILENAME%.vcf.gz}_homozygous_removed.sorted.vcf.gz > ${LOG_DIR}/${RUN_NAME}_python_output_bcftools_stats.txt
 
 echo "SNP counts for ${VCF_FILENAME%.vcf.gz}:" >> ${COMPARISON_STATS_RESULTS}
 echo "Count  REF  ALT" >> ${COMPARISON_STATS_RESULTS}
